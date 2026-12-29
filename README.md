@@ -1,6 +1,6 @@
 # 循证 · 科研问答反馈
 
-[进入用户端](https://zzzzzxl1006.github.io/research-feedback/)　·　[进入产品端](https://zzzzzxl1006.github.io/research-feedback/team.html)
+[进入用户端](https://zzzzzxl1006.github.io/research-feedback/)　·　[进入产品端](https://zzzzzxl1006.github.io/research-feedback/metrics.html)
 
 用户对照论文标记 AI 回答中的疑点，团队核实、修正和复测，再由用户确认原问题是否解决。两个入口分别提供自己的导航。建议在同一浏览器中分别打开两个标签页体验。
 
@@ -18,9 +18,15 @@
 3. 团队复测通过后，用户端「反馈记录」显示待确认内容。用户可以确认解决，也可以说明仍存在的问题。后者会回到「需再改进」。
 4. 产品端「改进验证」显示实际结果。修复率以已复测反馈为分母，用户确认解决率仅以已回应的反馈为分母。没有样本时显示 —，同类问题须另行抽检。
 
+## 公开评测 · 查找证据
+
+产品端默认展示 QASPER 的 27 题配对实验。对同一份论文检索摘要、正文与图表说明，前三条中有至少一个人工标注证据段落就记为命中。只用问题做关键词匹配命中 7/27，BM25 命中 4/27，问题与人工参考答案加权匹配命中 13/27。相对于问题关键词匹配，7 题新增命中，1 题退化。参考答案可能包含来自论文的原词，因此结果不能代表错误模型回答的实际表现。它也不能替代真实用户的修复确认。
+
+要复算，请下载 [QASPER v0.3 train/dev](https://qasper-dataset.s3.us-west-2.amazonaws.com/qasper-train-dev-v0.3.tgz)，解压后运行 `python benchmark.py qasper-train-v0.3.json`。仅用 Python 3.10+ 标准库。生成的 results.json 包含问题编号、人工证据段落编号与三种检索排序，编号从 0 开始。旧 / 新分别表示两种检索策略，不是模型版本。正文按原始顺序排列，图表说明排在最后。分数相同取靠前的段落，人工证据仅用于评分。
+
 ## 本地运行
 
-在项目目录运行 `python -m http.server 8000 --bind 127.0.0.1`。用户端地址是 http://127.0.0.1:8000/ ，产品端地址是 http://127.0.0.1:8000/team.html 。GitHub Pages 可直接发布 main 分支根目录。
+在项目目录运行 `python -m http.server 8000 --bind 127.0.0.1`。用户端地址是 http://127.0.0.1:8000/ ，产品端地址是 http://127.0.0.1:8000/metrics.html 。GitHub Pages 可直接发布 main 分支根目录。
 
 ## 数据与限制
 
