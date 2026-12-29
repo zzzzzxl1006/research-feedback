@@ -1,0 +1,220 @@
+window.siteBuild=true;
+
+const $=q=>document.querySelector(q),app=$('#app'),modal=$('#modal'),E=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const tags=['数值或事实错误','推理有误','引用不支持','结论过度推断','遗漏条件','答非所问','表述不清','其他']
+function toast(s){$('#toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',3400)}
+let docs=[],tickets=[],votes={},papers=[],versions=[],idx=0,pid=0,range=null,scope,started,timer,db,page=0,url='',version='',base='',mode=0,revision=0,busy=false
+const open=indexedDB.open('trace-library-'+location.pathname.replace(/[^/]*$/,'')+'research-feedback',1)
+open.onupgradeneeded=()=>open.result.createObjectStore('local')
+open.onerror=()=>app.textContent='浏览器未允许本地存储，请用普通窗口打开。'
+
+let refNo=0
+function initLibrary(){
+let tx=db.transaction('local','readwrite'),st=tx.objectStore('local'),flag=st.get('qasper-import-1'),initial=false
+flag.onsuccess=()=>{if(flag.result)return;initial=true
+let old=st.get('records');old.onsuccess=()=>{
+let files=corpus.map((p,i)=>{let key=crypto.randomUUID(),f=new Blob([p.title+' — https://arxiv.org/abs/'+p.id],{type:'text/plain'});return {key,f,p}})
+if(old.result){st.put(true,'qasper-import-1');return}
+for(let {key,f,p} of files){papers.push({key,name:p.title,pdf:false,arxiv:p.id,questions:p.questions});st.put(f,key)}
+revision=(old.result?.revision||0)+1;st.put(snapshot(),'records');st.put(true,'qasper-import-1')
+}}
+tx.onabort=()=>app.textContent='初始化失败，原记录未更改。请检查浏览器存储空间后重新打开。'
+tx.oncomplete=async()=>{let data=await load('records');if(data)apply(data);if(initial)pid=0;else if(!docs.length)pid=Math.max(0,papers.findLastIndex(p=>!p.questions));go(startPage())}
+}
+function reference(){
+let p=papers[pid],qs=p?.questions
+if(!qs?.length)return ''
+if(!qs[refNo])refNo=0
+let x=qs[refNo]
+return `<section id="refcard"><div class="stat"><b>参考问答　${refNo+1} / ${qs.length}</b><small>QASPER · 人工标注</small></div><p><select class="wide" aria-label="参考问题" onchange="refNo=this.selectedIndex;refreshRef()">${qs.map((z,i)=>`<option ${i===refNo?'selected':''}>${i+1} · ${E(z.zh)}</option>`).join('')}</select></p><h3>${E(x.q)}</h3><article>${E(x.a)}</article><small>来自数据集的参考答案，不计入模型评测。</small><details><summary>核对原始证据与出处</summary><p class="pre">${E(x.evidence)}</p><a target="_blank" rel="noreferrer" href="https://arxiv.org/abs/${encodeURIComponent(p.arxiv)}">arXiv · ${E(p.arxiv)}</a>　<a target="_blank" rel="noreferrer" href="https://huggingface.co/datasets/allenai/qasper">QASPER v0.3</a><p><small>训练集 · 问题编号 ${E(x.id)}</small></p></details><hr><div class="row"><button class="go" onclick="useQuestion()">用此题录入 AI 回答</button><button onclick="openRef()">标记参考答案</button><button onclick="refNo=(refNo+1)%papers[pid].questions.length;refreshRef()">下一题 →</button></div></section>`}
+function refreshRef(){let el=$('#refcard');el.outerHTML=reference()}
+function useQuestion(){let x=papers[pid].questions[refNo];custom();$('#q').value=x.q;$('#src').value=x.evidence;$('#a').focus()}
+function records(){pop('文献与问答记录','<input id="find" placeholder="搜索论文、问题、版本或答案" oninput="searchRecords()"><div id="matches"></div>');searchRecords()}
+function searchRecords(){let q=val('find').toLowerCase(),items=[]
+papers.forEach((p,i)=>{if(!q||p.name.toLowerCase().includes(q))items.push([i,-1,0,'文献',p.name])
+if(q)p.questions?.forEach((x,j)=>{if([x.zh,x.q,x.a].join(' ').toLowerCase().includes(q))items.push([i,-1,j,'参考问答',x.zh])})})
+docs.forEach((d,j)=>{if(!q||[d.ver,d.q,d.a].join(' ').toLowerCase().includes(q))items.unshift([d.pid,j,0,d.ver,d.q])})
+$('#matches').innerHTML='<small>'+items.length+' 条匹配</small>'+items.map(([i,j,k,type,title])=>`<button class="ticket" onclick="pid=${i};idx=${j};refNo=${k};modal.close();read();scrollTo(0,0)"><b>${E(type)}</b>　${E(title.slice(0,100))}</button>`).join('')}
+
+open.onsuccess=()=>{db=open.result;initLibrary()}
+function apply(x){({docs,tickets,votes,papers,versions,revision}=x);tickets.forEach(t=>t.uid??=crypto.randomUUID());pid=papers.length-1;idx=Math.max(0,docs.length-1);if(docs.length)pid=docs[idx].pid;version=versions.at(-1)||'';base=docs[idx]?.ver||''}
+function load(k){return new Promise((res,rej)=>{let r=db.transaction('local').objectStore('local').get(k);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function snapshot(){return {docs,tickets,votes,papers,versions,revision}}
+function save(files=[]){return new Promise((resolve,reject)=>{let tx=db.transaction('local','readwrite'),st=tx.objectStore('local'),r=st.get('records')
+r.onsuccess=()=>{if((r.result?.revision||0)!==revision)return tx.abort();revision++;files.forEach(([key,f])=>st.put(f,key));st.put(snapshot(),'records')}
+tx.oncomplete=()=>{if($('#status'))$('#status').textContent='✓ 已保存在本机';resolve()}
+tx.onabort=()=>{alert('未保存。可能是存储空间不足或其他窗口已更新，请刷新后重试。');location.reload();reject(tx.error)}
+})}
+const entries=['index.html','team.html','confirm.html'],tabs=['错误标记','验证改进','我的反馈'],local=location.protocol==='file:'&&!window.siteBuild
+function startPage(){return local?Math.max(0,['#mark','#team','#confirm'].indexOf(location.hash)):Math.max(0,entries.findIndex(x=>location.pathname.endsWith('/'+x)))}
+function go(i){
+ if(i!==startPage()){if(local){location.hash=['mark','team','confirm'][i];return}location.href=entries[i];return}
+ page=i;range=null;if(url)URL.revokeObjectURL(url);url=''
+ $('header').innerHTML='<strong><i>∿</i>　循证</strong><nav>'+[0,2,1].map(j=>'<button class="'+(i===j?'on':'')+'" onclick="go('+j+')">'+tabs[j]+'</button>').join('')+'</nav><button class="quiet" onclick="storagePanel()">数据管理</button>'
+ document.title=tabs[i]+' · 循证'
+ if(i===1){filterBy='';kind=docs[tickets[0]?.idx]?.qid?'ref':'ai';team()}
+ else if(i===2)inbox()
+ else{if(!docs[idx]&&papers[pid])idx=docs.findLastIndex(x=>x.pid===pid);read()}
+ scrollTo(0,0)
+}
+addEventListener('hashchange',()=>{if(local&&db)go(startPage())})
+function storagePanel(){pop('数据管理','<p>当前为本机工作区。不同设备不会自动同步，跨设备只传单条反馈文件。文件含问题、回答和评审记录，请勿公开。</p><div class="row"><button onclick="backup()">导出完整备份</button><button onclick="document.getElementById(\'restore\').click()">恢复备份</button></div>')}
+function incoming(){return '<button onclick="document.getElementById(\'packet\').click()">导入单条记录</button>'}
+function inbox(){
+ let mine=tickets.filter(t=>!t.remote),pending=mine.filter(t=>stage(t)==='待用户确认')
+ app.innerHTML=`<div class="stat"><h1>我的反馈</h1>${incoming()}</div><aside><b>${pending.length} 条待确认</b>　已提交 ${mine.length} 条 · 已解决 ${mine.filter(t=>stage(t)==='已解决').length} 条<br><small>复测通过后，对照原回答和修正结果再确认。跨设备请导入团队发回的单条记录。</small></aside>`
+ if(!mine.length)app.innerHTML+='<section>还没有提交反馈。<p><button class="go" onclick="go(0)">去标记错误</button></p></section>'
+ for(let t of [...pending,...mine.filter(x=>!pending.includes(x))]){
+ let r=last(t),d=docs[t.idx]
+ app.innerHTML+=`<section><details ${pending.includes(t)||mine.length===1?'open':''}><summary>#${Number(t.id)}　${stage(t)}　·　${E(d.q.slice(0,75))}</summary><p class="pre">${E(d.q)}</p><small>原回答 · ${E(d.ver)}</small><article>${original(t,d)}</article><p class="pre">${E(t.note)}</p>${r?.pass?'<b>改进措施</b>　'+E(r.action):''}${myFeedback(t)}<button onclick="packet(${Number(t.id)})">导出单条记录</button></details></section>`
+ }}
+function packet(id){
+ let t=tickets.find(x=>x.id===id),d=docs[t.idx],p=papers[d.pid]
+ if(!confirm('将导出当前问题、原回答、标记、补充证据和处理记录。请仅交给相关人员。不会附带 PDF 或其他反馈。'))return
+ let data={format:'trace-1',name:p.name,q:d.q,a:d.a,source:d.ver,ref:!!d.qid,record:t}
+ let a=document.createElement('a');a.download='trace-'+id+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+async function importRecord(file){
+ $('#packet').value='';if(!file)return
+ try{
+ let data=JSON.parse(await file.text()),t=data.record
+ if(data.format!=='trace-1'||!/^[-a-f0-9]{36}$/.test(t.uid)||![data.name,data.q,data.a,t.text,...t.tags].every(x=>typeof x==='string')||!Array.isArray(t.tags)||!Array.isArray(t.rounds||[])||!Array.isArray(t.checks||[])||![undefined,'成立','不成立','待专业复核'].includes(t.review))throw Error()
+ let old=tickets.find(x=>x.uid===t.uid)
+ if(old){
+ if(docs[old.idx].a!==data.a||docs[old.idx].q!==data.q)throw Error()
+ if(page===2&&!old.remote){
+ if((old.rounds?.length||0)>(t.rounds?.length||0)||(last(old)?.user!=null&&(old.rounds?.length===t.rounds?.length)))return alert('本机已有更新结果。')
+ if(!confirm('用团队返回的记录更新这条反馈？'))return
+ for(let k of ['review','basis','rounds'])old[k]=t[k]
+ }else if(page===1&&old.remote&&last(old)?.pass&&last(old).user==null&&last(t)?.answer===last(old).answer&&old.rounds.length===t.rounds.length&&typeof last(t).user==='boolean'){
+ let {user,reply,userAt}=last(t);Object.assign(last(old),{user,reply,userAt})
+ }else return alert('没有可更新的处理结果。')
+ }else{
+ if(page!==1||t.review||t.rounds?.length)return alert('请在团队页导入新反馈。确认结果必须匹配本机已提交的记录。')
+ let i=papers.findIndex(p=>p.name===data.name),files=[]
+ if(i<0){i=papers.length;let key=crypto.randomUUID();papers.push({name:data.name,key,pdf:false,external:true});files.push([key,new Blob(['仅收到反馈，未附带论文原件。请向提交人核实证据。'],{type:'text/plain'})])}
+ let j=docs.length;docs.push({pid:i,q:data.q,a:data.a,ver:data.source,ref:data.name,src:'',tests:[],qid:data.ref?t.uid:undefined})
+ tickets.unshift({...t,remote:true,id:101+tickets.length,idx:j,created:Date.now(),checks:[],rounds:[]});await save(files);go(1);return
+ }
+ await save();go(page)
+ }catch{alert('无法导入，请使用完整的单条反馈 JSON 文件。')}
+}
+
+async function backup(){if(!papers.length)return toast('暂无文献');let handle;if(window.showSaveFilePicker)try{handle=await showSaveFilePicker({suggestedName:'Trace-'+Date.now()+'.json'})}catch(e){if(e.name==='AbortError')return}let blobs=[];for(let x of papers){let f=await load(x.key);blobs.push(await new Promise((res,rej)=>{let r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(f)}))}
+let blob=new Blob([JSON.stringify({data:snapshot(),blobs})],{type:'application/json'});if(handle)try{let w=await handle.createWritable();await w.write(blob);await w.close();return toast('备份已保存')}catch{}let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='循证-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+async function restoreFile(f){if(!f)return;$('#restore').value='';if(docs.length||papers.some(p=>!p.questions))return alert('为避免覆盖已有资料，请在仅含初始参考资料的新浏览器配置中恢复。')
+try{let {data,blobs}=JSON.parse(await f.text());if(!Array.isArray(data.papers)||!data.papers.length||data.papers.length!==blobs.length||!Array.isArray(data.docs)||!Array.isArray(data.tickets)||!Array.isArray(data.versions))throw Error()
+let files=blobs.map((b,i)=>{let p=data.papers[i];p.key=crypto.randomUUID();let bytes=Uint8Array.from(atob(b.split(',')[1]),c=>c.charCodeAt(0));return [p.key,new Blob([bytes],{type:p.pdf?'application/pdf':'text/plain'})]})
+data.revision=revision;apply(data);await save(files);go(0)}catch{alert('无法读取备份，请使用本工具导出的原始文件。')}}
+async function upload(fs){let files=[...fs];$('#file').value='';if(busy||!files.length)return;busy=true;try{let batch=[]
+for(let f of files){let pdf=/\.pdf$/i.test(f.name);if(!f.size||(!pdf&&!/\.(md|txt)$/i.test(f.name))||(pdf&&!(await f.slice(0,5).text()).startsWith('%PDF-'))){alert('无法读取 '+f.name+'，请选择有效的 PDF、TXT 或 Markdown 文件。');continue}
+let key=crypto.randomUUID();papers.push({name:f.name,key,pdf});batch.push([key,new Blob([f],{type:pdf?'application/pdf':'text/plain'})])}
+if(batch.length){pid=papers.length-1;idx=-1;await save(batch);go(0);toast('已保存 '+batch.length+' 份文献')}}finally{busy=false}}
+function selectPaper(i){refNo=0;pid=i;idx=docs.findLastIndex(x=>x.pid===pid);go(0)}
+function evidence(d){return '<section class="paper"><b>文献原文</b><p>'+E(papers[d.pid].name)+'</p><div id="source"></div><article class="pre">'+E(d.src)+'</article></section>'}
+async function preview(id){let node=$('#source');if(!node)return;let p=papers[id],f=await load(p.key);if(!node.isConnected||!f)return;if(p.arxiv){node.innerHTML='<a target="_blank" rel="noreferrer" href="https://arxiv.org/pdf/'+encodeURIComponent(p.arxiv)+'">查看论文 PDF ↗</a><p>公开版保留论文链接，请上传原件后使用本地检索。</p>';return}if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(f);node.innerHTML='<a target="_blank" rel="noopener" href="'+url+'">打开原件 ↗</a>　<a download="'+E(p.name)+'" href="'+url+'">下载</a><hr>'+(p.pdf?'<iframe title="PDF 原文" src="'+url+'"></iframe>':'<div class="pre">'+E(await f.text())+'</div>')}
+function read(){range=null;let d=docs[idx],p=papers[pid]
+app.innerHTML=`<div class="upload stat" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="event.preventDefault();this.classList.remove('over');upload(event.dataTransfer.files)"><div><h2>上传文献</h2>拖入 PDF、TXT 或 Markdown，保留原件供核对。<br><small>已保存 ${papers.length} 份文献 · ${papers.reduce((n,x)=>n+(x.questions?.length||0),0)} 组参考问答 · ${docs.filter(d=>!d.qid).length} 组 AI 问答</small></div><button class="go" onclick="document.getElementById('file').click()">＋ 上传文献</button></div>`
+if(!p){app.innerHTML+='<section><h3>从一份文献开始</h3>上传文献后，粘贴已有 AI 问答。对照原文标记错误，再用同一道问题的新回答验证改进。<p><small>文献不会发送给模型或第三方。数据为空时不计算质量指标。</small></p></section>';return}
+app.innerHTML+=`<div class="row"><select aria-label="文献库" style="max-width:100%;flex:1" onchange="selectPaper(this.selectedIndex)">${papers.map((x,i)=>`<option ${pid===i?'selected':''}>${i+1} · ${E(x.name)}</option>`).join('')}</select><button onclick="records()">记录与搜索</button><button onclick="custom()">＋ 添加问答</button></div><p></p>`
+if(!d&&p.questions?.length){app.innerHTML+='<div class="grid"><div>'+reference()+'</div>'+evidence({pid,src:''})+'</div>';preview(pid);return}
+if(!d){app.innerHTML+='<div class="grid"><section><h2>添加已有 AI 问答</h2><p>粘贴已有问答，标记疑点并跟踪修正结果。</p><button class="go" onclick="custom()">粘贴问答</button></section>'+evidence({pid,src:''})+'</div>';preview(pid);return}
+app.innerHTML+=`<select aria-label="已有问答" class="wide" onchange="idx=Number(this.value);read()">${docs.map((x,i)=>x.pid===pid?`<option value="${i}" ${idx===i?'selected':''}>Q${i+1} · ${E(x.ver)} · ${x.qid?'参考问答':'用户反馈'} · ${E(x.q.slice(0,65))}</option>`:'').join('')}</select>
+<p></p>${p.questions?.length?'<details><summary>查看本篇参考问答（'+p.questions.length+'）</summary>'+reference()+'</details>':''}<h1>${E(d.q)}</h1><div class="grid"><div><section><div class="stat"><b>${d.qid?'人工参考答案':'✦　已有 AI 回答'}</b><small>${E(d.ver)} · 不生成新回答</small></div><div id="answer" class="pre" tabindex="0">${E(d.a)}</div><small id="hint">拖动或长按选择任意文字，再点下方按钮。</small><div class="row"><button class="go" id="pick" onpointerdown="event.preventDefault()" onclick="feedback('划选')" disabled>反馈选中内容</button><button onclick="feedback('整条')">整条有问题</button><button onclick="feedback('引用')">引用有误</button><button class="${votes[idx]?'on':''}" onclick="votes[idx]=!votes[idx];save();read()">${votes[idx]?'✓ 已标记有帮助':'有帮助'}</button></div><details><summary>不方便划选？输入要定位的原文</summary><input id="search" placeholder="粘贴回答中的文字"><button onclick="locate()">查找下一处</button><p id="found"></p></details></section></div><div>${evidence(d)}</div></div>`;preview(pid)}
+function setRange(a,b){range={a,b};$('#pick').disabled=false;$('#hint').textContent='已选 '+(b-a)+' 个字符 · '+docs[idx].a.slice(a,Math.min(b,a+45))}
+document.addEventListener('selectionchange',()=>{let el=$('#answer'),s=getSelection();if(!el||modal.open||!s.rangeCount||s.isCollapsed||!el.contains(s.anchorNode)||!el.contains(s.focusNode))return;let r=s.getRangeAt(0);if(r.toString().trim())setRange(r.startOffset,r.endOffset)})
+function locate(){let a=docs[idx].a,q=$('#search').value;if(!q.trim())return;let i=a.indexOf(q,range?.b||0);if(i<0)i=a.indexOf(q);if(i<0){range=null;$('#pick').disabled=true;$('#hint').textContent='未找到';$('#found').textContent='请检查原文';return}setRange(i,i+q.length);$('#found').textContent='第 '+(i+1)+' 个字符起 · '+a.slice(Math.max(0,i-12),i+q.length+12)}
+function pop(title,html){modal.innerHTML='<div class="stat"><b>'+title+'</b><button aria-label="关闭" onclick="modal.close()">✕</button></div>'+html;modal.showModal();modal.scrollTop=0}
+function val(id){return $('#'+id).value.trim()}
+function custom(){pop('添加问答',`<form onsubmit="event.preventDefault();add()"><p>${E(papers[pid].name)}</p><label>来源（可选）<input id="ver" placeholder="如 ChatGPT 或其他问答工具"></label><label>问题<input required id="q"></label><label>原回答<textarea required rows="4" id="a"></textarea></label><label>页码、引用或原文片段（可选）<textarea id="src"></textarea></label><button class="go wide">保存问答</button></form>`)}
+async function add(){if(!val('q')||!val('a'))return alert('请填写完整');base=val('ver')||'已有问答';mode=0;idx=docs.length;docs.push({pid,q:val('q'),a:val('a'),src:val('src'),ref:papers[pid].name,ver:base,audit:!!mode,tests:[]});modal.close();await save();read()}
+function feedback(s){let d=docs[idx];scope=s;let text=s==='划选'?d.a.slice(range.a,range.b):s==='引用'?d.ref||'回答缺少引用':d.a;started=Date.now()
+pop('反馈 · '+s,`<article id="fragment">${E(text)}</article><form onsubmit="event.preventDefault();send()"><b>哪里有问题？</b>　<small>可多选，也可以只填说明</small><div class="row">${[...tags,...(s==='引用'?['文献不存在','引用位置错误']:[])].map(x=>`<label class="chip"><input type="checkbox" value="${x}">${x}</label>`).join('')}</div><label>问题说明<textarea id="note" placeholder="描述疑点，不必知道正确答案"></textarea></label><details><summary>补充修正建议、原文或 DOI</summary><textarea id="suggest" placeholder="建议改成…"></textarea><textarea id="proof" placeholder="原文、页码或参考链接"></textarea></details><p><small>提交时附带当前问题、完整回答、版本及来源片段，仅保存在本机。</small></p><p id="err" role="alert"></p><button class="go wide">提交反馈</button></form>`)}
+async function send(){let chosen=Array.from(modal.querySelectorAll('input:checked'),x=>x.value),note=val('note'),proof=val('proof'),suggest=val('suggest');if(!chosen.length&&!note&&!suggest&&!proof)return $('#err').textContent='请选择标签或填写说明。'
+let t={uid:crypto.randomUUID(),created:Date.now(),id:101+tickets.length,idx,scope,text:$('#fragment').textContent,range:scope==='划选'?range:null,tags:chosen.length?chosen:['自由描述'],note,proof,suggest,seconds:Math.round((Date.now()-started)/1000)}
+let old=tickets.find(x=>x.idx===idx&&x.scope===scope&&x.range?.a===t.range?.a&&x.text===t.text&&x.note===note&&x.proof===proof&&x.suggest===suggest&&x.tags.join()===t.tags.join())
+if(!old)tickets.unshift(t);base=docs[idx].ver;mode=+docs[idx].audit;modal.close();await save();pop('反馈已记录','<p>可在「我的反馈」查看处理进度。团队通过复测后，再由你确认是否解决。</p><div class="row"><button class="go" onclick="modal.close();go(2)">查看我的反馈</button><button onclick="modal.close()">继续阅读</button></div>')}
+let lib,cacheKey,cache,latestEvidence=''
+async function pagesFor(p){
+if(cacheKey===p.key&&cache)return cache
+let f=await load(p.key),out=[]
+if(p.pdf){
+if(!lib){lib=await import('./vendor/pdf.mjs');lib.GlobalWorkerOptions.workerSrc=new URL('vendor/pdf.worker.mjs',location.href).href}
+let pdf=await lib.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false}).promise
+try{for(let i=1;i<=pdf.numPages;i++){let page=await pdf.getPage(i),content=await page.getTextContent();out.push(['PDF 第 '+i+' 页',content.items.map(t=>t.str||'').join(' ')]);page.cleanup()}}finally{await pdf.destroy()}
+}else out=(await f.text()).split(/\r?\n/).map((s,i)=>['第 '+(i+1)+' 行',s])
+cacheKey=p.key;cache=out;return out}
+function tokens(s){let words=s.toLowerCase().match(/[a-z]+|\d+(?:\.\d+)?%?|[\u4e00-\u9fff]+/g)||[];return [...new Set(words.flatMap(w=>/^[\u4e00-\u9fff]/.test(w)?Array.from({length:w.length-1},(_,i)=>w.slice(i,i+2)):[w]).filter(w=>!['the','and','for','is','of','to','in','a','了','什么','多少'].includes(w)))]}
+function nums(s){return [...new Set(s.match(/[+−-]?\d+(?:\.\d+)?%?/g)||[])]}
+async function inspect(){
+let box=$('#check');if(!box)return;if(papers[pid]?.arxiv){box.textContent='请打开论文链接核实证据。';return}
+let d=docs[idx],answer=stage(current())==='待复测'?last(current()).answer:d.a,query=val('keys')
+latestEvidence=''
+if(!answer){box.textContent='粘贴新版回答后点击「核对原文」。';return}
+box.textContent='正在本机检索…'
+let parts=[]
+try{parts=await pagesFor(papers[d.pid])}catch{}
+if(!box.isConnected)return
+if(d.src)parts=[['录入的引用片段（请对照原件）',d.src],...parts]
+let q=tokens(query||d.q),a=tokens(answer),hits=[]
+for(let [loc,s] of parts){
+let units=s.split(/(?<=[。！？!?])|(?<=\.)\s+(?=[A-Z])/)
+for(let unit of units)for(let i=0;i<unit.length;i+=240){let text=unit.slice(i,i+300).trim(),t=text.toLowerCase(),terms=new Set(tokens(text)),score=q.reduce((v,w)=>v+(terms.has(w)?4:0),0)+a.reduce((v,w)=>v+(terms.has(w)?1:0),0)
+if(query&&t.includes(query.toLowerCase()))score+=100
+if(score>0&&text.length>1)hits.push({loc,text,score})}}
+hits.sort((a,b)=>b.score-a.score);let best=hits.slice(0,3)
+if(!best.length){box.innerHTML='<b>证据不足，暂不判断</b><p>可以输入论文中的原文关键词。扫描件、公式图片或解析失败时请打开原件，必要时留给熟悉该领域的人复核。</p>';return}
+let src=best.map(x=>x.text).join(' '),missing=nums(answer).filter(n=>!nums(src).includes(n)),flags=[]
+if(missing.length)flags.push('以下数字未在候选片段中找到：'+missing.join('、')+'。请核对单位、换算和表格。')
+if(/导致|必然|证明了|causes?\b/i.test(answer)&&/correlat|association|相关|混杂|观察性/i.test(src))flags.push('回答含因果表述，原文提及关联。请检查实验设计是否支持因果。')
+if(/无法回答|无法确定|不能判断|not enough information/i.test(answer))flags.push('回答存在拒答表述，请核实原文是否已经给出答案。')
+let header=flags.length?'发现待核对的疑点':'已定位候选证据，仍需确认语义'
+latestEvidence=best.map(x=>x.loc+' · '+x.text)
+box.innerHTML='<b>'+header+'</b><p>'+E(flags.join(' ')||'检查研究对象、数值、单位和适用条件是否一一对应。')+'</p>'+best.map((x,i)=>'<article><small>'+E(x.loc)+'</small><br>'+E(x.text)+'<br><button onclick="cite('+i+')">引用此段作依据</button></article>').join('')}
+function cite(i){let el=$('#why')||$('#basis');if(el&&latestEvidence[i]){el.value=(el.value+'\n'+latestEvidence[i]).trim();el.focus()}}
+let selectedId=null,kind='ai',filterBy=''
+function openRef(){
+let q=papers[pid].questions[refNo];idx=docs.findIndex(x=>x.qid===q.id)
+if(idx<0){idx=docs.length;docs.push({pid,qid:q.id,ver:'人工参考',ref:papers[pid].name,q:q.q,a:q.a,src:q.evidence,tests:[]});save()}
+read()}
+const last=t=>t.rounds?.at(-1)
+function stage(t){let r=last(t)
+if(t.review!=='成立')return t.review||'待核对'
+if(!r)return '待改进'
+if(r.pass===false||r.user===false)return '需再改进'
+if(r.pass==null)return '待复测'
+return r.user?'已解决':'待用户确认'}
+function myFeedback(t){let r=last(t)
+return `<hr><div class="stat"><small>#${E(t.id)} · ${E(t.tags.join(' / '))}</small><span class="tag">${E(stage(t))}</span></div><article class="clip">${E(t.text)}</article><p class="pre">${E(t.basis||t.reason||'已记录，等待核对。')}</p>${r?.pass?`<b>修正回答</b><article>${E(r.answer)}</article>${r.user==null?`<textarea id="reply${Number(t.id)}" placeholder="仍有问题时，可说明还有哪里不准确"></textarea><div class="row"><button class="go" onclick="respond(${Number(t.id)},true)">确认已解决</button><button onclick="respond(${Number(t.id)},false)">仍未解决</button></div>`:E(r.reply)}`:''}`}
+async function respond(id,yes){let t=tickets.find(x=>x.id===id),r=last(t);if(!r?.pass||r.user!=null)return
+Object.assign(r,{user:yes,reply:val('reply'+id),userAt:Date.now()});await save();inbox();toast(yes?'已确认解决':'已重新列入待改进事项')}
+function percent(a,b){return b?Number((a*100/b).toFixed(1))+'%':'—'}
+function dashboard(ts){
+let yes=ts.filter(t=>t.review==='成立'),done=yes.filter(t=>last(t)),tested=yes.filter(t=>last(t)?.pass!=null),passed=tested.filter(t=>last(t).pass),answered=passed.filter(t=>last(t).user!=null),ok=answered.filter(t=>last(t).user),rejected=ts.filter(t=>t.review==='不成立'),hold=ts.filter(t=>t.review==='待专业复核'),timed=done.filter(t=>t.created),follow=yes.flatMap(t=>t.checks||[]),repeat=follow.filter(x=>x.repeat)
+let cards=[['有效反馈率',yes.length,yes.length+rejected.length,'成立 / 已明确判定'],['修正提交率',done.length,yes.length,'已提交修正 / 成立'],['问题修复率',passed.length,tested.length,'通过 / 已复测'],['用户确认解决率',ok.length,answered.length,'解决 / 已回应']]
+let msg=!ts.length?'暂无反馈。先在「错误标记」选中有疑问的回答。':!tested.length?'尚无复测结果，无法判断修正是否有效。':`团队复测通过 ${passed.length} 条，未通过 ${tested.length-passed.length} 条。用户确认解决 ${ok.length} 条，仍未解决 ${answered.length-ok.length} 条，等待确认 ${passed.length-answered.length} 条。`
+return `<section class="stat">${cards.map(([k,a,b,s])=>`<div><small>${k}</small><strong>${percent(a,b)}</strong><small>${a} / ${b}　${s}</small></div>`).join('')}</section><aside><b>改进判断</b>　${msg}<p><small>收到 ${ts.length} 条　·　待核对 ${ts.length-hold.length-rejected.length-yes.length} 条　·　待专业复核 ${hold.length} 条　·　待复测 ${yes.filter(t=>stage(t)==='待复测').length} 条</small></p><details><summary>处理时长、同类错误复发率与统计口径</summary><p>首次修正平均耗时　${timed.length?(timed.reduce((a,t)=>a+t.rounds[0].at-t.created,0)/timed.length/60000).toFixed(1)+' 分钟（'+timed.length+' 条）':'—'}。从反馈提交算到首次提交修正，旧记录缺少时间时排除。</p><p>同类错误复发率　${percent(repeat.length,follow.length)}（${repeat.length} / ${follow.length} 次同类抽检）。请用不同问题抽检，不能从单题修正推断整体提升。</p>按反馈逐条统计，复测和确认取最近一轮，重新修正后重新计数。无分母显示 —。待专业复核不计入有效率；确认成立即采纳。</details></aside>`}
+function original(t,d){let r=t.range;return r?E(d.a.slice(0,r.a))+'<mark>'+E(d.a.slice(r.a,r.b))+'</mark>'+E(d.a.slice(r.b)):E(d.a)}
+function team(){
+let all=tickets.filter(t=>!!docs[t.idx]?.qid===(kind==='ref')),list=all.filter(t=>!filterBy||stage(t)===filterBy),t=list.find(x=>x.id===selectedId)||list[0]
+app.innerHTML=`<div class="stat"><h1>验证改进</h1>${incoming()}<div class="row">${['AI 回答','人工参考问答'].map((s,i)=>`<button class="${kind===(i?'ref':'ai')?'on':''}" onclick="kind='${i?'ref':'ai'}';filterBy='';team()">${s} · ${tickets.filter(t=>!!docs[t.idx]?.qid===!!i).length}</button>`).join('')}</div></div>${dashboard(all)}
+<div class="row"><select aria-label="按状态筛选" onchange="filterBy=this.value;team()"><option value="">全部状态</option>${['待核对','待专业复核','不成立','待改进','待复测','需再改进','待用户确认','已解决'].map(x=>`<option ${filterBy===x?'selected':''}>${x}</option>`).join('')}</select>${t?`<select aria-label="反馈记录" style="flex:1" onchange="selectedId=Number(this.value);team()">${list.map(x=>`<option value="${Number(x.id)}" ${x===t?'selected':''}>#${Number(x.id)} · ${stage(x)} · ${E(docs[x.idx].q.slice(0,55))}</option>`).join('')}</select>`:''}</div><p></p>`
+if(!t){app.innerHTML+='<section>当前范围没有反馈。<p><button class="go" onclick="go(0)">返回错误标记</button></p></section>';return}
+selectedId=t.id;idx=t.idx;let d=docs[idx];pid=d.pid;let r=last(t),state=stage(t),pending=['待核对','待专业复核'].includes(state),retry=['待改进','需再改进'].includes(state)
+app.innerHTML+=`<div class="grid"><div><section><div class="stat"><b>#${Number(t.id)} · ${E(t.scope)}</b><span class="tag">${state}</span></div><h2>${E(d.q)}</h2><small>原回答　/　${E(d.ver)}</small><article>${original(t,d)}</article><b>${E(t.tags.join(' · '))}</b><p class="pre">${E([t.scope==='引用'?t.text:'',t.note,t.suggest,t.proof].filter(Boolean).join('\n'))}</p><hr>
+${pending?`<h3>反馈成立吗？</h3><textarea id="basis" placeholder="填写证据和判定理由，或引用原文">${E(t.basis||t.reason||d.basis||'')}</textarea><div class="row"><button class="go" onclick="review('成立')">确认成立</button><button onclick="review('不成立')">不成立</button><button onclick="review('待专业复核')">留待专业复核</button></div>`:`<b>反馈${E(t.review)}</b><p class="pre">${E(t.basis)}</p>${!r?'<button onclick="reviewAgain()">重新判断</button>':''}`}
+${r?`<hr><b>第 ${t.rounds.length} 次修正 · ${E(r.action)}</b><article>${E(r.answer)}</article><p class="pre">${E(r.note||'')}</p>${r.user!=null?'<p>用户'+(r.user?'确认解决':'仍未解决')+'　'+E(r.reply)+'</p>':''}`:''}
+${retry?`<hr><h3>记录改进</h3><input id="action" placeholder="采取了什么措施，如更正引用位置"><textarea id="fix" rows="5" placeholder="填写修正后的完整回答">${E(r?.answer||t.suggest||'')}</textarea><button class="go" onclick="repair()">提交修正，进入复测</button>`:''}
+${state==='待复测'?`<h3>复测修正结果</h3><small>核对原疑点是否消除、证据是否匹配、是否引入新错误。</small><textarea id="why" placeholder="记录验证证据和复测结论"></textarea><div class="row"><button class="go" onclick="retest(true)">复测通过</button><button onclick="retest(false)">仍有问题</button></div>`:''}
+<hr><button onclick="packet(${Number(t.id)})">导出处理记录</button> ${state==='待用户确认'?'<small>已提交复测结果，等待用户在「我的反馈」中确认。</small>':''}
+${t.rounds?.length>1?'<details><summary>历次修正记录</summary>'+t.rounds.slice(0,-1).map(x=>'<article>'+E([x.action,x.answer,x.note,x.reply].join('\n'))+'</article>').join('')+'</details>':''}
+${r?.pass!=null?`<details><summary>同类问题抽检（${t.checks?.length||0}）</summary><small>记录另一道同类问题的实际结果。</small><textarea id="follow" placeholder="问题、回答及核对依据"></textarea><div class="row"><button onclick="spot(false)">未复发</button><button onclick="spot(true)">同类错误复发</button></div>${(t.checks||[]).map(x=>'<article>'+(x.repeat?'复发':'未复发')+'　'+E(x.note)+'</article>').join('')}</details>`:''}
+</section></div><div>${pending||state==='待复测'?`<aside><b>原文核对 · ${pending?'原回答':'修正回答'}</b><p><small>本地关键词与数字检索，仅提供候选证据。</small></p><input id="keys" placeholder="输入原文关键词"><button onclick="inspect()">核对原文</button><div id="check"></div></aside>`:''}${evidence(d)}</div></div>`
+preview(pid);inspect()}
+function current(){return tickets.find(t=>t.id===selectedId)}
+async function update(){filterBy='';await save();team();toast('记录已保存，指标已更新')}
+async function review(s){let basis=val('basis');if(!basis&&s!=='待专业复核')return toast('请填写依据，无法确认时可留待复核');Object.assign(current(),{basis,review:s});await update()}
+async function reviewAgain(){current().review='待核对';await update()}
+async function repair(){let action=val('action'),answer=val('fix');if(!action||!answer)return toast('请补充改进措施和修正回答');let t=current();(t.rounds??=[]).push({action,answer,at:Date.now()});await update()}
+async function retest(pass){let note=val('why');if(!note)return toast('请记录复测依据');Object.assign(last(current()),{pass,note,atTest:Date.now()});await update()}
+async function spot(repeat){let note=val('follow');if(!note)return toast('请填写实际抽检记录');let t=current();(t.checks??=[]).push({note,repeat});await update()}
