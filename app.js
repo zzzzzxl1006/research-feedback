@@ -54,7 +54,7 @@ function go(i){
  $('header').className=product?'product':''
  $('header').innerHTML='<div class="brand"><strong><i>∿</i>　循证</strong><span class="navmark">'+(product?'质量管理后台':'科研问答反馈')+'</span></div><nav>'+(product?[1,3]:[0,2]).map(j=>'<button class="'+(i===j?'on':'')+'" onclick="go('+j+')">'+tabs[j]+'</button>').join('')+'</nav><button class="quiet" onclick="storagePanel()">数据管理</button>'
  document.title=tabs[i]+' · 循证'+(product?'质量管理后台':'')
- if(product){filterBy=sessionStorage.getItem('trace.filter')||'';sessionStorage.removeItem('trace.filter');kind=sessionStorage.getItem('trace.kind')||(docs[tickets[0]?.idx]?.qid?'ref':'ai');if(i===1)team();else benchView()}
+ if(product){filterBy=sessionStorage.getItem('trace.filter')||'';sessionStorage.removeItem('trace.filter');kind=sessionStorage.getItem('trace.kind')||(docs[tickets[0]?.idx]?.qid?'ref':'ai');if(tickets.length&&!tickets.some(t=>!!docs[t.idx]?.qid===(kind==='ref')))kind=docs[tickets[0].idx]?.qid?'ref':'ai';if(i===1){selectedId=Number(sessionStorage.getItem('trace.focus'))||null;sessionStorage.removeItem('trace.focus');team()}else metrics()}
  else if(i===2)inbox()
  else{if(!docs[idx]&&papers[pid])idx=docs.findLastIndex(x=>x.pid===pid);read()}
  scrollTo(0,0)
@@ -192,15 +192,10 @@ return `<hr><div class="stat"><small>#${E(t.id)} · ${E(t.tags.join(' / '))}</sm
 async function respond(id,yes){let t=tickets.find(x=>x.id===id),r=last(t);if(!r?.pass||r.user!=null)return
 Object.assign(r,{user:yes,reply:val('reply'+id),userAt:Date.now()});await save();inbox();toast(yes?'已确认解决':'已重新列入待改进事项')}
 function percent(a,b){return b?Number((a*100/b).toFixed(1))+'%':'—'}
-function dashboard(ts){
-let yes=ts.filter(t=>t.review==='成立'),done=yes.filter(t=>last(t)),tested=yes.filter(t=>last(t)?.pass!=null),passed=tested.filter(t=>last(t).pass),answered=passed.filter(t=>last(t).user!=null),ok=answered.filter(t=>last(t).user),rejected=ts.filter(t=>t.review==='不成立'),hold=ts.filter(t=>t.review==='待专业复核'),timed=done.filter(t=>t.created),follow=yes.flatMap(t=>t.checks||[]),repeat=follow.filter(x=>x.repeat)
-let cards=[['有效反馈率',yes.length,yes.length+rejected.length,'成立 / 已明确判定'],['修正提交率',done.length,yes.length,'已提交修正 / 成立'],['问题修复率',passed.length,tested.length,'通过 / 已复测'],['用户确认解决率',ok.length,answered.length,'解决 / 已回应']]
-let msg=!ts.length?'此范围还没有反馈，请在反馈管理中查看或导入记录。':!tested.length?'尚无复测结果，无法判断修正是否有效。':`团队复测通过 ${passed.length} 条，未通过 ${tested.length-passed.length} 条。用户确认解决 ${ok.length} 条，仍未解决 ${answered.length-ok.length} 条，等待确认 ${passed.length-answered.length} 条。`
-return `<section class="stat">${cards.map(([k,a,b,s])=>`<div><small>${k}</small><strong>${percent(a,b)}</strong><small>${a} / ${b}　${s}</small></div>`).join('')}</section><aside><b>改进判断</b>　${msg}<p><small>收到 ${ts.length} 条　·　待核对 ${ts.length-hold.length-rejected.length-yes.length} 条　·　待专业复核 ${hold.length} 条　·　待复测 ${yes.filter(t=>stage(t)==='待复测').length} 条</small></p><details><summary>处理时长、同类错误复发率与统计口径</summary><p>首次修正平均耗时　${timed.length?(timed.reduce((a,t)=>a+t.rounds[0].at-t.created,0)/timed.length/60000).toFixed(1)+' 分钟（'+timed.length+' 条）':'—'}。从反馈提交算到首次提交修正，旧记录缺少时间时排除。</p><p>同类错误复发率　${percent(repeat.length,follow.length)}（${repeat.length} / ${follow.length} 次同类抽检）。请用不同问题抽检，不能从单题修正推断整体提升。</p>按反馈逐条统计，复测和确认取最近一轮，重新修正后重新计数。无分母显示 —。待专业复核不计入有效率；确认成立即采纳。</details></aside>`}
 function original(t,d){let r=t.range;return r?E(d.a.slice(0,r.a))+'<mark>'+E(d.a.slice(r.a,r.b))+'</mark>'+E(d.a.slice(r.b)):E(d.a)}
 function team(){
 let all=tickets.filter(t=>!!docs[t.idx]?.qid===(kind==='ref')),list=all.filter(t=>!filterBy||stage(t)===filterBy),t=list.find(x=>x.id===selectedId)||list[0]
-app.innerHTML=`<div class="stat"><h1>反馈管理</h1><button onclick="go(3)">查看公开评测 →</button>${incoming()}${sourceTabs()}</div>${queue(all)}
+app.innerHTML=`<div class="stat"><h1>反馈管理</h1><button onclick="go(3)">查看改进验证 →</button>${incoming()}${sourceTabs()}</div>${queue(all)}
 <div class="row"><select aria-label="按状态筛选" onchange="filterBy=this.value;team()"><option value="">全部状态</option>${['待核对','待专业复核','不成立','待改进','待复测','需再改进','待用户确认','已解决'].map(x=>`<option ${filterBy===x?'selected':''}>${x}</option>`).join('')}</select>${t?`<select aria-label="反馈记录" style="flex:1" onchange="selectedId=Number(this.value);team()">${list.map(x=>`<option value="${Number(x.id)}" ${x===t?'selected':''}>#${Number(x.id)} · ${stage(x)} · ${E(docs[x.idx].q.slice(0,55))}</option>`).join('')}</select>`:''}</div><p></p>`
 if(!t){app.innerHTML+='<section><h3>当前范围暂无反馈</h3>同一浏览器内自动读取已提交的反馈。跨设备请导入用户导出的单条记录。<p><button onclick="filterBy=String();team()">清除筛选</button></p></section>';return}
 selectedId=t.id;idx=t.idx;let d=docs[idx];pid=d.pid;let r=last(t),state=stage(t),pending=['待核对','待专业复核'].includes(state),retry=['待改进','需再改进'].includes(state)
@@ -233,22 +228,56 @@ function queue(all){
  let groups=[['待核对','待核对'],['待专业复核','待专业复核'],['待改进','待改进'],['待复测','待复测'],['需再改进','需再改进'],['待用户确认','待用户确认']]
  return '<section class="queues">'+groups.map(([s,k])=>`<button class="${filterBy===k?'on':''}" onclick="filterBy=filterBy==='${k}'?'':'${k}';team()"><small>${s}</small><strong>${all.filter(t=>stage(t)===k).length}</strong></button>`).join('')+'</section>'
 }
+let horizon=0,drills=[],caseData=[]
+function flowData(rows){
+ const valid=rows.filter(t=>t.review==='成立'),decided=rows.filter(t=>['成立','不成立'].includes(t.review)),fixed=valid.filter(t=>last(t)),tested=fixed.filter(t=>typeof last(t).pass==='boolean'),passed=tested.filter(t=>last(t).pass),returned=passed.filter(t=>typeof last(t).user==='boolean'),closed=returned.filter(t=>last(t).user),checks=valid.flatMap(t=>(t.checks||[]).map(c=>({t,c})))
+ return {rows,valid,decided,fixed,tested,passed,returned,closed,checks}
+}
+function followTicket(id){
+ if(modal.open)modal.close()
+ sessionStorage.setItem('trace.focus',String(id));manageStatus('')
+}
+function showDetails(i){
+ const {title,rows,success,desc}=drills[i]
+ pop(title,`<p>${E(desc)}</p><small>${rows.length} 条记录 · 点击查看反馈原文与处理过程</small>${rows.map(x=>{let t=x.t||x;return `<button class="ticket" onclick="followTicket(${Number(t.id)})"><div class="stat"><b>#${Number(t.id)} · ${E(stage(t))}</b><span class="tag">${success?success(x)?'计入分子':'仅计入分母':'查看详情'} →</span></div>${E(docs[t.idx].q.slice(0,110))}<br><small>${E(x.c?x.c.note:last(t)?.note||t.basis||t.note||t.text)}</small></button>`}).join('')||'<p>暂无符合条件的记录。</p>'}`)
+}
+function drill(title,rows,success,desc){return drills.push({title,rows,success,desc})-1}
+function card(title,rows,success,desc){
+ let n=success?rows.filter(success).length:rows.length
+ return `<button class="kpi" onclick="showDetails(${drill(title,rows,success,desc)})">${title} <span>↗</span><strong>${success?percent(n,rows.length):n}</strong><small>${success?n+' / '+rows.length+' · ':''}${desc}</small></button>`
+}
+function chooseCase(n){
+ let t=caseData[n],r=last(t),d=docs[t.idx]
+ $('#compare').innerHTML=`<h3>${E(d.q)}</h3><p><span class="tag">${E(stage(t))}</span>　${E(t.tags.join('、'))}</p><div class="grid"><div><b>原始回答</b><article class="clip">${original(t,d)}</article></div><div><b>修正回答</b><article class="clip">${E(r.answer)}</article></div></div><p><b>复核依据</b>　${E(t.basis)}</p><p><b>改进措施</b>　${E(r.action)}</p><p><b>团队复测</b>　${r.pass==null?'待复测':r.pass?'通过':'未通过'}　${E(r.note)}</p><p><b>用户确认</b>　${r.pass?r.user==null?'等待用户回应':r.user?'已解决':'仍未解决':'尚未进入确认'}　${E(r.reply)}</p><button onclick="followTicket(${Number(t.id)})">查看完整处理记录 →</button>`
+}
 function metrics(){
- document.body.dataset.panel="live";
- const all=tickets.filter(t=>!!docs[t.idx]?.qid===(kind==='ref')),checks=all.flatMap(t=>t.checks||[]),repeat=checks.filter(x=>x.repeat).length
- let categories=[...new Set(all.flatMap(t=>t.tags))].map(k=>{let rows=all.filter(t=>t.tags.includes(k));return [k,rows.length,rows.filter(t=>t.review==='成立').length,rows.filter(t=>last(t)?.pass).length,rows.filter(t=>stage(t)==='已解决').length]}).sort((a,b)=>b[1]-a[1])
- let need=all.filter(t=>stage(t)==='需再改进').length,waiting=all.filter(t=>stage(t)==='待用户确认').length
- app.innerHTML=`<div class="stat"><h1>反馈指标</h1><div class="row"><button onclick="benchView()">公开数据评测</button>${sourceTabs()}</div></div>${dashboard(all)}
- <div class="grid"><section><h3>各类反馈的处理结果</h3><table><thead><tr><th>问题类型</th><th>反馈</th><th>成立</th><th>通过复测</th><th>已解决</th></tr></thead><tbody>${categories.map(([k,...counts])=>'<tr><td>'+E(k)+'</td>'+counts.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="5">暂无记录。完成反馈复核后可查看各类问题的处理结果。</td></tr>'}</tbody></table><p><small>一条反馈可有多个标签，各行不能直接相加。</small></p></section>
- <div><section><h3>同类错误复发率</h3><strong>${percent(repeat,checks.length)}</strong>　${repeat} / ${checks.length} 次抽检<p>${checks.length?'只反映已记录的其他同类问题。':'暂无同类抽检。单题修正通过，尚不能说明其他问题也改善了。'}</p></section>
- <section><h3>需要跟进</h3><p>仍有问题 ${need} 条，等待用户确认 ${waiting} 条。</p><button class="go" onclick="manageStatus('${need?'需再改进':''}')">${need?'查看需再改进的反馈':'打开反馈管理'} →</button></section></div></div>`
+ document.body.dataset.panel='live';drills=[]
+ const subset=tickets.filter(t=>!!docs[t.idx]?.qid===(kind==='ref')),cut=Date.now()-horizon*86400000
+ const {rows,valid,decided,fixed,tested,passed,returned,closed,checks}=flowData(subset.filter(t=>!horizon||t.created>=cut))
+ const unresolved=valid.filter(t=>stage(t)!=='已解决'),waiting=passed.length-returned.length,failed=unresolved.filter(t=>stage(t)==='需再改进')
+ const funnel=[['收到反馈',rows],['确认成立',valid],['提交修正',fixed],['复测通过',passed],['确认解决',closed]]
+ const tags=[...new Set(rows.flatMap(t=>t.tags))].map(k=>[k,flowData(rows.filter(t=>t.tags.includes(k)))]).sort((a,b)=>b[1].rows.length-a[1].rows.length)
+ const timings=fixed.filter(t=>t.created&&t.rounds[0].at>=t.created)
+ let msg=!rows.length?'当前范围暂无反馈，提交后会自动汇总。':!valid.length?'还没有确认成立的反馈。':`已确认 ${valid.length} 条问题，用户确认解决 ${closed.length} 条。另有 ${waiting} 条等待用户确认，${failed.length} 条需再次改进，${valid.length-tested.length} 条尚未完成本轮复测。`
+ caseData=fixed
+ app.innerHTML=`<div class="stat"><h1>改进验证</h1><button class="quiet" onclick="benchView();scrollTo(0,0)">辅助评测 · 公开题检索 ↗</button></div>
+ <div class="stat">${sourceTabs()}<select aria-label="按提交时间" onchange="horizon=+this.value;metrics()">${[0,7,30,90].map(x=>`<option value="${x}" ${horizon===x?'selected':''}>${x?'近 '+x+' 天提交':'全部提交时间'}</option>`).join('')}</select></div>
+ <div class="kpis">${card('反馈总量',rows,null,'按反馈记录计数')}${card('有效反馈率',decided,t=>t.review==='成立','成立 / 已判定')}${card('问题修复率',tested,t=>last(t).pass,'通过 / 已复测')}${card('闭环解决率',valid,t=>stage(t)==='已解决','用户确认解决 / 成立')}</div>
+ <aside class="message"><b>进展</b>　${msg} <small>点击指标可查看计算记录。</small></aside>
+ <div class="grid"><section><h3>反馈处理漏斗</h3>${funnel.map(([s,a],i)=>`<button class="frow" onclick="showDetails(${drill(s,a,null,'对应当前处理阶段，包含已进入后续阶段的反馈。')})"><span>${s}</span><div class="track"><div style="width:${rows.length?100*a.length/rows.length:0}%;background:${['#819bb2','#52989f','#358b89','#1a7a71','#0b574f'][i]}"></div></div><b>${a.length} 条</b><small>${percent(a.length,rows.length)}</small></button>`).join('')}<small>右侧为占全部反馈的比例。暂缓复核和未采纳的记录仅计入第一层。</small></section>
+ <section><h3>用户确认与处理效率</h3><div class="pair">${card('用户确认解决率',returned,t=>last(t).user,'解决 / 已回应')}${card('同类错误复发率',checks,x=>x.c.repeat,'复发 / 抽检次数')}${card('修正提交率',valid,t=>!!last(t),'已修正 / 成立')}<button class="kpi" onclick="showDetails(${drill('首次修正耗时',timings,null,'从提交到首次修正，缺少时间的记录不计入平均值。')})">首次修正平均耗时<span>↗</span><strong>${timings.length?Math.round(timings.reduce((s,t)=>s+t.rounds[0].at-t.created,0)/timings.length/6000)/10+' 分钟':'—'}</strong><small>${timings.length} 条有完整时间记录</small></button></div></section></div>
+ <section><h3>问题分布与修复效果</h3><table><thead><tr><th>反馈标签</th><th>反馈</th><th>成立</th><th>通过 / 复测</th><th>修复率</th></tr></thead><tbody>${tags.map(([k,x])=>`<tr><td><button class="quiet" onclick="showDetails(${drill(k,x.rows,null,'该标签下的反馈')})">${E(k)} ↗</button></td><td>${x.rows.length}</td><td>${x.valid.length}</td><td>${x.passed.length} / ${x.tested.length}</td><td><button class="quiet" onclick="showDetails(${drill(k+' · 修复率',x.tested,t=>last(t).pass,'该标签下已复测的记录')})">${percent(x.passed.length,x.tested.length)} ↗</button></td></tr>`).join('')||'<tr><td colspan="5">标记问题后可查看标签分布。</td></tr>'}</tbody></table><p><small>同一条记录可能有多个标签，各行不能直接相加。</small></p></section>
+ <section><h3>改进前后对比</h3>${fixed.length?`<select aria-label="改进案例" class="wide" onchange="chooseCase(this.selectedIndex)">${fixed.map(t=>`<option>#${Number(t.id)} · ${stage(t)} · ${E(docs[t.idx].q.slice(0,70))}</option>`).join('')}</select><div id="compare"></div>`:'提交修正后可对照原回答、修正内容和用户回复。'}</section>
+ <section><h3>待跟进 · ${unresolved.length} 条已确认问题</h3>${unresolved.slice(0,4).map(t=>`<button class="ticket" onclick="followTicket(${Number(t.id)})"><b>#${Number(t.id)} · ${stage(t)}</b>　${E(docs[t.idx].q.slice(0,80))} →</button>`).join('')||'目前没有已确认但尚未解决的问题。'}<p><button onclick="showDetails(${drill('待跟进',unresolved,null,'已确认但用户尚未确认解决的反馈')})">查看全部待跟进</button> <button class="go" onclick="manageStatus('')">反馈管理 →</button></p>
+ <details><summary>统计口径</summary>按反馈提交时间筛选，旧记录缺少时间的仅在全部时间展示。反馈成立即采纳，待专业复核不入有效率分母。复测和用户确认按最近一轮计算，再次提交修正后需重新复测。已通过但用户仍不认可的反馈计入团队通过数，不计入闭环解决数。复发率只统计人工记录的其他同类抽检。没有分母时显示 —。公开题检索实验与此页分开。</details></section>`
+ if(fixed.length)chooseCase(0)
 }
 async function syncRecords(){
  if(!db||!$('#app')?.children.length||modal.open)return
  let data=await load('records');if(!data||data.revision===revision)return
  if([...document.querySelectorAll('#app textarea,#app input:not([type=file])')].some(el=>el.value.trim())){toast('其他页面已有更新，请保留草稿并刷新');return}
  if(page===0){toast('反馈有新进展，打开反馈记录查看');return}
- apply(data);if(page===1)team();else if(page===2)inbox();else if(document.body.dataset.panel==="live")metrics();else benchView()
+ apply(data);if(tickets.length&&!tickets.some(t=>!!docs[t.idx]?.qid===(kind==='ref')))kind=docs[tickets[0].idx]?.qid?'ref':'ai';if(page===1)team();else if(page===2)inbox();else if(document.body.dataset.panel==="live")metrics();else benchView()
 }
 window.addEventListener('focus',syncRecords)
 window.addEventListener('pageshow',e=>{if(e.persisted)syncRecords()})
@@ -262,7 +291,7 @@ function benchView(){
  const names={'1910.03042':'对话机器人','1811.00942':'语言模型','1909.08402':'知识图谱','1909.00694':'情感分析','1705.09665':'社区参与'}
  const pct=k=>(100*total(k)/n).toFixed(1)+'%'
  const bar=(title,k)=>`<div class="brow"><div class="stat"><span>${title}</span><b>${total(k)} / ${n}　${pct(k)}</b></div><div class="track"><div class="${k}" style="width:${pct(k)}"></div></div></div>`
- app.innerHTML=`<div class="stat"><h1>改进验证</h1><div class="row"><button class="on">公开数据评测</button><button onclick="metrics()">反馈指标 · ${tickets.length}</button></div></div>
+ app.innerHTML=`<div class="stat"><h1>辅助评测</h1><div class="row"><button onclick="metrics()">← 返回改进验证</button></div></div>
  <div class="bench"><div><small>QASPER　/　5 篇论文 · ${n} 道人工标注题</small><h2>加入回答后，更容易找到证据吗？</h2><p>比较前三条检索结果中，至少一条命中人工标注证据的问题占比。</p></div><div><small>前三条证据命中率</small><strong>${pct('old')} → ${pct('new')}</strong><span>提高 ${change.toFixed(1)} 个百分点</span></div></div>
  <div class="grid"><section><h3>相同问题，三种检索方法</h3>${bar('只用问题 · 关键词匹配','old')}${bar('只用问题 · BM25','bm')}${bar('问题 + 人工参考答案 · 加权匹配','new')}<small>检索范围包括摘要、正文和图表说明。每题仅搜索对应论文。</small></section>
  <section><h3>哪些题发生了变化？</h3><div class="stat">${[['新增命中',count(better)],['发生退化',count(worse)],['仍未命中',count(r=>!hit(r,'old')&&!hit(r,'new'))]].map(([k,v])=>`<div><small>${k}</small><strong>${v} 题</strong></div>`).join('')}</div><hr><b>建议保留原问题检索入口</b><p>参考答案含有原文用词，因此加权检索有优势。错误的回答也可能把结果引向无关段落。下一步应使用真实错误回答复测。</p><small>这是证据定位实验，未测量回答准确率、用户满意度或实际耗时。</small></section></div>
