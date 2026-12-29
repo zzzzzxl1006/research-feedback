@@ -1,12 +1,14 @@
 # 循证 · 科研问答反馈
 
+[在线体验](https://zzzzzxl1006.github.io/research-feedback/)　·　[验证改进](https://zzzzzxl1006.github.io/research-feedback/team.html)　·　[我的反馈](https://zzzzzxl1006.github.io/research-feedback/confirm.html)
+
 研究者核对已有 AI 回答，团队根据原文修正，最后由提出反馈的人确认问题是否解决。
 
 | 页面 | 使用场景 |
 | --- | --- |
-| [错误标记](index.html) | 上传 PDF、TXT 或 Markdown，录入现有问答，划选错误或标记引用 |
-| [验证改进](team.html) | 查看证据、复核、记录改进措施、复测及同类问题抽检 |
-| [我的反馈](confirm.html) | 查看修正前后差异，确认解决或提出仍有问题的原因 |
+| [错误标记](https://zzzzzxl1006.github.io/research-feedback/) | 上传 PDF、TXT 或 Markdown，录入现有问答，划选错误或标记引用 |
+| [验证改进](https://zzzzzxl1006.github.io/research-feedback/team.html) | 查看证据、复核、记录改进措施、复测及同类问题抽检 |
+| [我的反馈](https://zzzzzxl1006.github.io/research-feedback/confirm.html) | 查看修正前后差异，确认解决或提出仍有问题的原因 |
 
 ## 本地运行
 
@@ -29,3 +31,4 @@
 ## 来源
 
 5 篇论文的链接及 27 条参考问答来自 [QASPER](https://huggingface.co/datasets/allenai/qasper) v0.3 训练集，保留原始问题编号和人工答案，中文短标题为检索辅助。见 [Dasigi 等，2021](https://aclanthology.org/2021.naacl-main.365/)。公开版不包含 PDF 原件。文献解析使用 [PDF.js](https://github.com/mozilla/pdf.js)，许可见 vendor/LICENSE.txt。
+
